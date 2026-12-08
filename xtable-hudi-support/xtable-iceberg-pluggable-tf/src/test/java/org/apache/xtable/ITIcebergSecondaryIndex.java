@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
@@ -49,6 +50,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.apache.hudi.client.HoodieReadClient;
 import org.apache.hudi.common.model.HoodieTableType;
 import org.apache.hudi.common.table.HoodieTableMetaClient;
+import org.apache.hudi.common.table.timeline.HoodieInstant;
+import org.apache.hudi.common.table.timeline.HoodieTimeline;
+import org.apache.hudi.storage.StoragePath;
 
 import scala.collection.JavaConverters;
 
@@ -208,6 +212,32 @@ class ITIcebergSecondaryIndex {
     assertNothingPending(reconstructedTimeline(table.basePath));
     table.insert(FILES);
     assertNothingPending(reconstructedTimeline(table.basePath));
+  }
+
+  /** A build that died before Hudi completed it must not be taken for a completed one. */
+  @ParameterizedTest
+  @EnumSource(HoodieTableType.class)
+  void unfinishedIndexingInstantStaysPending(HoodieTableType tableType) throws IOException {
+    TestTable table = createPopulatedTable(tableType);
+    createIndex(table);
+    HoodieTableMetaClient metaClient = metaClient(table);
+    HoodieInstant completed =
+        metaClient.getActiveTimeline().filterCompletedIndexTimeline().lastInstant().get();
+    assertTrue(
+        metaClient
+            .getStorage()
+            .deleteFile(
+                new StoragePath(
+                    metaClient.getTimelinePath(),
+                    metaClient.getInstantFileNameGenerator().getFileName(completed))));
+
+    HoodieTimeline timeline = reconstructedTimeline(table.basePath);
+    assertTrue(timeline.filterCompletedIndexTimeline().empty());
+    assertEquals(
+        Collections.singletonList(completed.requestedTime()),
+        timeline.filterPendingIndexTimeline().getInstants().stream()
+            .map(HoodieInstant::requestedTime)
+            .collect(Collectors.toList()));
   }
 
   private static TestTable createPopulatedTable(HoodieTableType tableType) {
