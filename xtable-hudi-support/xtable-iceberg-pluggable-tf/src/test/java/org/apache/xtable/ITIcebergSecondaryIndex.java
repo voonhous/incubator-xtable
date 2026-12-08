@@ -21,6 +21,7 @@ package org.apache.xtable;
 import static org.apache.hudi.hadoop.fs.HadoopFSUtils.getStorageConf;
 import static org.apache.xtable.IcebergTableAssertions.assertNothingPending;
 import static org.apache.xtable.IcebergTableAssertions.completedCommitTimes;
+import static org.apache.xtable.IcebergTableAssertions.icebergTable;
 import static org.apache.xtable.IcebergTableAssertions.reconstructedTimeline;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -45,6 +46,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import org.apache.hudi.client.HoodieReadClient;
@@ -111,9 +113,14 @@ class ITIcebergSecondaryIndex {
   }
 
   @ParameterizedTest
-  @EnumSource(HoodieTableType.class)
-  void indexFollowsWritesAndTableServices(HoodieTableType tableType) {
-    TestTable table = createPopulatedTable(tableType);
+  @CsvSource({
+    "COPY_ON_WRITE,false",
+    "COPY_ON_WRITE,true",
+    "MERGE_ON_READ,false",
+    "MERGE_ON_READ,true"
+  })
+  void indexFollowsWritesAndTableServices(HoodieTableType tableType, boolean partitioned) {
+    TestTable table = createPopulatedTable(tableType, partitioned);
     createIndex(table);
     assertLookupPrunesFiles(table, category(0, 1), key(0, 1));
     assertLookup(table, "missing");
@@ -164,9 +171,14 @@ class ITIcebergSecondaryIndex {
   }
 
   @ParameterizedTest
-  @EnumSource(HoodieTableType.class)
-  void rollbackRestoresTheIndexedValues(HoodieTableType tableType) {
-    TestTable table = createPopulatedTable(tableType);
+  @CsvSource({
+    "COPY_ON_WRITE,false",
+    "COPY_ON_WRITE,true",
+    "MERGE_ON_READ,false",
+    "MERGE_ON_READ,true"
+  })
+  void rollbackRestoresTheIndexedValues(HoodieTableType tableType, boolean partitioned) {
+    TestTable table = createPopulatedTable(tableType, partitioned);
     createIndex(table);
     table.sql("UPDATE %s SET category = 'changed', ts = 2 WHERE id = '%s'", key(0, 1));
     assertLookupPrunesFiles(table, "changed", key(0, 1));
@@ -185,9 +197,15 @@ class ITIcebergSecondaryIndex {
   }
 
   @ParameterizedTest
-  @EnumSource(HoodieTableType.class)
-  void droppedIndexLeavesTheTableReadableAndWritable(HoodieTableType tableType) {
-    TestTable table = createPopulatedTable(tableType);
+  @CsvSource({
+    "COPY_ON_WRITE,false",
+    "COPY_ON_WRITE,true",
+    "MERGE_ON_READ,false",
+    "MERGE_ON_READ,true"
+  })
+  void droppedIndexLeavesTheTableReadableAndWritable(
+      HoodieTableType tableType, boolean partitioned) {
+    TestTable table = createPopulatedTable(tableType, partitioned);
     createIndex(table);
     table.sql("DROP INDEX " + INDEX + " ON %s");
     assertFalse(indexPartitions(table).contains(INDEX_PARTITION));
@@ -241,14 +259,19 @@ class ITIcebergSecondaryIndex {
   }
 
   private static TestTable createPopulatedTable(HoodieTableType tableType) {
+    return createPopulatedTable(tableType, false);
+  }
+
+  /** A partitioned table has the files spread over two partitions. */
+  private static TestTable createPopulatedTable(HoodieTableType tableType, boolean partitioned) {
     boolean mergeOnRead = tableType == HoodieTableType.MERGE_ON_READ;
     String name = "si_" + UUID.randomUUID().toString().replace('-', '_');
     TestTable table = new TestTable(name, tempDir.resolve(name).toUri().toString());
     spark.sql(
         String.format(
-            "CREATE TABLE %s (id STRING, category STRING, ts BIGINT) USING hudi"
+            "CREATE TABLE %s (id STRING, category STRING, ts BIGINT, region STRING) USING hudi"
                 + " TBLPROPERTIES (type = '%s', primaryKey = 'id',"
-                + " 'hoodie.table.format' = 'ICEBERG'%s) LOCATION '%s'",
+                + " 'hoodie.table.format' = 'ICEBERG'%s)%s LOCATION '%s'",
             name,
             mergeOnRead ? "mor" : "cow",
             // The writer settings the format needs to publish deletion vectors. They also need
@@ -258,6 +281,7 @@ class ITIcebergSecondaryIndex {
                     + MergeOnReadAssertions.UPDATES_AS_DELETES_AND_INSERTS
                     + "' = 'true', 'hoodie.index.type' = 'SIMPLE'"
                 : "",
+            partitioned ? " PARTITIONED BY (region)" : "",
             table.basePath));
     for (int file = 0; file < FILES; file++) {
       table.insert(file);
@@ -266,6 +290,7 @@ class ITIcebergSecondaryIndex {
         "ICEBERG",
         metaClient(table).getTableFormat().getName(),
         "the table has to use the Iceberg table format");
+    assertEquals(partitioned, icebergTable(table.basePath).spec().isPartitioned());
     return table;
   }
 
@@ -364,7 +389,7 @@ class ITIcebergSecondaryIndex {
             .read()
             .format(format)
             .load(table.basePath)
-            .select("id", "category", "ts")
+            .select("id", "category", "ts", "region")
             .collectAsList()
             .stream()
             .map(row -> row.mkString("|"))
@@ -396,7 +421,9 @@ class ITIcebergSecondaryIndex {
       for (int row = 0; row < ROWS_PER_FILE; row++) {
         values
             .append(row == 0 ? "" : ", ")
-            .append(String.format("('%s', '%s', 1)", key(file, row), category(file, row)));
+            .append(
+                String.format(
+                    "('%s', '%s', 1, 'region_%d')", key(file, row), category(file, row), file % 2));
       }
       sql("INSERT INTO %s VALUES " + values);
     }
