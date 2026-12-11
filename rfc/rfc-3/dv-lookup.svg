@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1260" height="540" viewBox="0 0 1260 540" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#4a5568"/>
+    </marker>
+    <style>
+      .title { font-size: 20px; font-weight: bold; fill: #1a202c; }
+      .sub { font-size: 13px; fill: #4a5568; }
+      .h { font-size: 14px; font-weight: bold; fill: #1a202c; }
+      .t { font-size: 12px; fill: #2d3748; }
+      .g { font-size: 12px; fill: #718096; }
+      .mono { font-size: 12px; fill: #2d3748; font-family: Menlo, Consolas, monospace; }
+      .monog { font-size: 12px; fill: #a0aec0; font-family: Menlo, Consolas, monospace; }
+      .phase { font-size: 13px; font-weight: bold; }
+      .meta { fill: #faf5ff; stroke: #6b46c1; }
+      .exec { fill: #ebf4ff; stroke: #2b6cb0; }
+      .hudi { fill: #f0fff4; stroke: #2f855a; }
+      .row { fill: #ffffff; stroke: #6b46c1; }
+      .hit { fill: #fefcbf; stroke: #b7791f; stroke-width: 1.6; }
+      .skip { fill: #f7fafc; stroke: #cbd5e0; }
+      .notes { fill: #ffffff; stroke: #a0aec0; }
+      .link { stroke: #4a5568; stroke-width: 1.6; fill: none; }
+    </style>
+  </defs>
+
+  <text x="20" y="34" class="title">How a deletion vector is found and read</text>
+  <text x="20" y="56" class="sub">Finding a DV reads Iceberg metadata only. A Puffin file is opened only after the manifest has given the exact byte range to read.</text>
+
+  <!-- phase brackets -->
+  <path d="M20,90 L20,82 L845,82 L845,90" class="link" stroke="#6b46c1"/>
+  <text x="28" y="76" class="phase" fill="#6b46c1">resolve(): on the driver, once per partition and snapshot; reads Iceberg metadata, never Puffin</text>
+  <path d="M870,90 L870,82 L1240,82 L1240,90" class="link" stroke="#2b6cb0"/>
+  <text x="878" y="76" class="phase" fill="#2b6cb0">read(ref): on an executor</text>
+
+  <!-- 1 snapshot -->
+  <rect x="20" y="100" width="190" height="190" rx="6" class="meta"/>
+  <text x="32" y="122" class="h">1. Snapshot</text>
+  <text x="32" y="148" class="mono">snapshot S42</text>
+  <text x="32" y="174" class="t">Hudi maps the instant</text>
+  <text x="32" y="190" class="t">it reads to its Iceberg</text>
+  <text x="32" y="206" class="t">snapshot</text>
+  <text x="32" y="240" class="g">points to one</text>
+  <text x="32" y="256" class="g">manifest list</text>
+
+  <!-- 2 manifest list -->
+  <rect x="235" y="100" width="255" height="190" rx="6" class="meta"/>
+  <text x="247" y="122" class="h">2. Manifest list</text>
+  <text x="247" y="140" class="g">partition bounds per manifest</text>
+  <rect x="247" y="150" width="231" height="38" rx="4" class="hit"/>
+  <text x="257" y="166" class="mono">delete manifest d1</text>
+  <text x="257" y="181" class="t">partitions p1 to p1: read</text>
+  <rect x="247" y="194" width="231" height="38" rx="4" class="skip"/>
+  <text x="257" y="210" class="monog">delete manifest d2</text>
+  <text x="257" y="225" class="g">partitions p2 to p3: skipped</text>
+  <rect x="247" y="238" width="231" height="38" rx="4" class="skip"/>
+  <text x="257" y="254" class="monog">data manifest m1</text>
+  <text x="257" y="269" class="g">data files: not needed here</text>
+
+  <!-- 3 delete manifest -->
+  <rect x="515" y="100" width="330" height="190" rx="6" class="meta"/>
+  <text x="527" y="122" class="h">3. Delete manifest d1</text>
+  <text x="527" y="140" class="g">one entry per DV, at most one per data file</text>
+  <rect x="527" y="150" width="306" height="54" rx="4" class="hit"/>
+  <text x="537" y="168" class="mono">referenced_data_file:</text>
+  <text x="537" y="183" class="mono">  p1/fgA_0-1-0_c1.parquet</text>
+  <text x="537" y="198" class="mono">dv-0042.puffin, offset 4, len 40</text>
+  <rect x="527" y="212" width="306" height="54" rx="4" class="row"/>
+  <text x="537" y="230" class="mono">referenced_data_file:</text>
+  <text x="537" y="245" class="mono">  p1/fgB_0-2-0_c1.parquet</text>
+  <text x="537" y="260" class="mono">dv-0042.puffin, offset 44, len 36</text>
+
+  <!-- 4 puffin -->
+  <rect x="870" y="100" width="195" height="190" rx="6" class="exec"/>
+  <text x="882" y="122" class="h">4. Puffin file</text>
+  <text x="882" y="140" class="mono">dv-0042.puffin</text>
+  <rect x="882" y="150" width="171" height="34" rx="4" class="hit"/>
+  <text x="892" y="172" class="mono">offset 4, len 40</text>
+  <rect x="882" y="192" width="171" height="34" rx="4" class="skip"/>
+  <text x="892" y="214" class="monog">offset 44, len 36</text>
+  <rect x="882" y="234" width="171" height="34" rx="4" class="skip"/>
+  <text x="892" y="256" class="monog">offset 80, len 52</text>
+
+  <!-- 5 positions -->
+  <rect x="1090" y="100" width="150" height="190" rx="6" class="exec"/>
+  <text x="1102" y="122" class="h">5. Positions</text>
+  <text x="1102" y="160" class="mono">{3, 7}</text>
+  <text x="1102" y="190" class="t">DeletedPositions</text>
+  <text x="1102" y="206" class="t">for fgA's base file</text>
+  <text x="1102" y="240" class="g">the file group reader</text>
+  <text x="1102" y="256" class="g">drops rows 3 and 7</text>
+
+  <g class="link" marker-end="url(#arrow)">
+    <line x1="210" y1="195" x2="233" y2="195"/>
+    <line x1="478" y1="169" x2="525" y2="174"/>
+    <line x1="1065" y1="195" x2="1088" y2="195"/>
+  </g>
+
+  <!-- bottom row: base file to file group, slice -->
+  <rect x="515" y="330" width="330" height="120" rx="6" class="hudi"/>
+  <text x="527" y="352" class="h">Base file name gives the file group</text>
+  <text x="527" y="376" class="mono">fgA_0-1-0_c1.parquet</text>
+  <text x="527" y="396" class="mono">&lt;fileId&gt;_&lt;writeToken&gt;_&lt;instant&gt;</text>
+  <text x="527" y="422" class="t">file group fgA, base instant c1, parsed the</text>
+  <text x="527" y="438" class="t">way Hudi already does (FSUtils.getFileId)</text>
+
+  <rect x="870" y="330" width="370" height="120" rx="6" class="hudi"/>
+  <text x="882" y="352" class="h">FileSlice for fgA</text>
+  <text x="882" y="376" class="mono">base file  fgA_0-1-0_c1.parquet</text>
+  <text x="882" y="396" class="mono">DV ref     dv-0042.puffin, 4, 40</text>
+  <text x="882" y="422" class="t">the ref travels with the slice, so executors</text>
+  <text x="882" y="438" class="t">never read Iceberg manifests</text>
+
+  <g class="link" marker-end="url(#arrow)">
+    <line x1="680" y1="290" x2="680" y2="328"/>
+    <line x1="845" y1="390" x2="868" y2="390"/>
+    <line x1="967" y1="330" x2="967" y2="292"/>
+  </g>
+  <text x="975" y="316" class="t">read(ref)</text>
+
+  <!-- scale notes -->
+  <rect x="20" y="330" width="470" height="120" rx="6" class="notes"/>
+  <text x="32" y="352" class="h">With 1 million base files and DVs</text>
+  <text x="32" y="374" class="t">prune: only manifests whose partition bounds match are read</text>
+  <text x="32" y="392" class="t">match: one pass builds data file path to ref; each lookup is O(1)</text>
+  <text x="32" y="410" class="t">cache: a snapshot's DVs never change; the next snapshot only</text>
+  <text x="32" y="426" class="t">swaps the DVs its commit replaced</text>
+  <text x="32" y="444" class="g">unpartitioned tables get no pruning; the cache carries them</text>
+
+  <text x="20" y="486" class="sub">Hudi never lists Puffin files or parses their layout. It needs only a path, an offset and a length, all from the manifest entry.</text>
+  <text x="20" y="506" class="sub">The Puffin file name is arbitrary; the link to a base file is referenced_data_file, and the link to a file group is the base file name.</text>
+</svg>
