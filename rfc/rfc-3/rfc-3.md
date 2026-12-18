@@ -118,9 +118,10 @@ executor and read one byte range.*
 
 | Hudi SPI | Iceberg |
 |---|---|
-| `DeletionVectorRef.path`, `offset`, `length` | the delete manifest entry's Puffin path, `content_offset`, `content_size_in_bytes` |
-| `DeletionVectorRef.dataFilePath` | `referenced_data_file` |
-| `DeletionVectorRef.cardinality` | the entry's record count |
+| `DeletionVectorRef` | a plugin class holding the delete manifest entry's Puffin path, `content_offset`, `content_size_in_bytes` and `referenced_data_file`; Hudi carries it without reading these |
+| `DeletionVectorRef.cardinality()` | the entry's record count |
+| `DeletionVectorRef.deletesAllRows()` | the entry's record count equals the data file's record count |
+| `DeletionVectorWriteResult` | the data file path and the ref of the blob the writer wrote for it |
 | `ResolvedDeletionVectors.stateId` | the snapshot ID resolved against |
 | DV file | a Puffin file |
 | `DeletedPositions` | a `PositionDeleteIndex` deserialized from the blob |
@@ -161,8 +162,13 @@ the requested base files.
 
 ### `read`
 
-One read of `ref.length` bytes at `ref.offset` of the Puffin file, deserialized as a
-`deletion-vector-v1` blob. It never reads manifests, so executors stay off Iceberg metadata.
+One read of `content_size_in_bytes` bytes at `content_offset` of the Puffin file, all three taken
+from the ref, deserialized as a `deletion-vector-v1` blob. It never reads manifests, so executors
+stay off Iceberg metadata.
+
+A ref points at a blob, not at a snapshot. So `read` also works on the ref a writer returned for a
+commit that no snapshot records yet, which is what Hudi's index updates read (Hudi RFC-118,
+Secondary index).
 
 ### `newWriter`
 
@@ -194,6 +200,42 @@ validated from S4; Iceberg sees the new DV on B1 and fails the commit, and the p
 reports the clustering instant as not published, so Hudi rolls it back. In the other order, the
 delta commit's `validateDataFilesExist` fails because B1 is gone.
 
+### A base file with every row deleted
+
+Today a Hudi delete that leaves no row of a data file removes the file from Iceberg instead of
+giving it a DV of all its rows (`IcebergDataFileUpdatesSync.java:271-275`). Hudi keeps the base
+file until a compaction, a clustering or a clean replaces it, so later instants still name a file
+Iceberg does not hold. Each of them passes only because the plugin recounts the deletes from the
+file slice's log files (`HudiPositionalDeleteExtractor.holdsNoLiveRows`, `:279`).
+
+A DV-only table has no log files to recount from. So for a table with the property on, the plugin
+keeps the data file and commits the DV of all its rows that the append handle wrote. Every step
+that follows is then an ordinary one:
+
+| Step | With the data file kept |
+|---|---|
+| `resolve` | the file's scan task carries the DV, and the ref reports `deletesAllRows` |
+| A later delete of its keys | the positions merge into the DV, and `validateDataFilesExist` passes |
+| Compaction | a plain `RewriteFiles`; the DV goes with the data file |
+| Rollback of the delete | the previous DV is restored; no data file has to be added back |
+
+Every base file Hudi lists at an instant is then a data file of the snapshot `resolve` maps it to.
+`resolve` returns an entry for each base file and throws for one the snapshot does not hold, which
+is what Hudi RFC-118 asks of a format (Every base file gets an answer). For this to hold, the
+plugin adds every base file of such a table to Iceberg, including one without rows, as it does for
+MOR tables today (`IcebergTableFormat.java:525-544`).
+
+This is not a new state for Iceberg readers. The spec allows a DV that covers every row. Iceberg's
+Spark writer removes a whole file only when metadata alone proves that the delete matches it, and
+writes a DV otherwise. The plugin already keeps a DV of all rows when an update replaces every row
+of a file. The snapshot is still labelled a delete, as a `RowDelta` that only adds DVs is.
+
+The cost is that Iceberg readers plan the data file and its DV until Hudi compacts the slice, and
+the snapshot's total record count includes its rows until then. Hudi RFC-118 makes a slice whose
+DV deletes all rows always qualify for compaction.
+
+Tables without the property keep today's behavior.
+
 ### Rollback and expiry
 
 - **Failed instant.** Hudi deletes the instant's Puffin directory; nothing reached Iceberg.
@@ -206,10 +248,10 @@ delta commit's `validateDataFilesExist` fails because B1 is gone.
 
 ### Gating
 
-Hudi RFC-118 gates DV-only tables with table version 11. The plugin, which has no release yet,
+Hudi RFC-118 gates DV-only tables with table version 10. The plugin, which has no release yet,
 adds its own checks in `init`:
 
-- It refuses a table with the Hudi DV property below table version 11.
+- It refuses a table with the Hudi DV property below table version 10.
 - It refuses to run on a Hudi core without `getDeletionVectorSupport`, so it cannot be paired with
   a Hudi that ignores DVs.
 - It requires Iceberg format version 3 for a table with the property on, as it does today for DVs.
@@ -226,7 +268,8 @@ The phases follow Hudi RFC-118:
    delete blocks and once through DVs only, and must return the same rows.
 2. **Maintenance.** Commit validation from `stateId`, rollback from the previous snapshot, and the
    `init` checks.
-3. **Write.** `newWriter`, and no position extraction from logs for tables with the property on.
+3. **Write.** `newWriter`, and for tables with the property on, no position extraction from logs
+   and no removal of a data file whose rows are all deleted.
 4. **Optimizations.** Puffin files packed per task rather than per handle.
 
 ## Test Plan
@@ -238,8 +281,12 @@ The phases follow Hudi RFC-118:
   instant older than the oldest retained snapshot throws.
 - **Commit validation:** a delta commit and clustering on the same data file, in both orders, so
   the later Iceberg commit fails and no delete is lost.
+- **Fully deleted base file:** a delete of every row of a base file keeps the data file with a DV
+  of all its rows, and Hudi and Iceberg both read no rows from it; a later delete of its keys, a
+  compaction and a rollback of the delete all commit; `resolve` throws for a base file the
+  snapshot does not hold.
 - **Refusals:** a v2 position delete file or equality delete in the table; a DV-property table
-  below version 11; a Hudi core without the SPI.
+  below version 10; a Hudi core without the SPI.
 - **Regression:** the existing plugin DV tests pass unchanged on two-copy tables.
 
 ## Open questions

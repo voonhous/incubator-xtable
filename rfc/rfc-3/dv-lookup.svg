@@ -126,6 +126,6 @@
   <text x="32" y="426" class="t">swaps the DVs its commit replaced</text>
   <text x="32" y="444" class="g">unpartitioned tables get no pruning; the cache carries them</text>
 
-  <text x="20" y="486" class="sub">Hudi never lists Puffin files or parses their layout. It needs only a path, an offset and a length, all from the manifest entry.</text>
+  <text x="20" y="486" class="sub">Hudi never lists Puffin files or parses their layout. The read needs only a path, an offset and a length, all from the manifest entry.</text>
   <text x="20" y="506" class="sub">The Puffin file name is arbitrary; the link to a base file is referenced_data_file, and the link to a file group is the base file name.</text>
 </svg>
